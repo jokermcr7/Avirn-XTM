@@ -1,78 +1,117 @@
 package com.avirn.xtm
 
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import com.avirn.xtm.device.DeviceInfo
-import com.avirn.xtm.device.DeviceInfoProvider
-import com.avirn.xtm.games.GameDetector
-import com.avirn.xtm.root.RootChecker
-import com.avirn.xtm.root.RootStatus
-import com.avirn.xtm.shizuku.ShizukuChecker
-import com.avirn.xtm.shizuku.ShizukuStatus
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.avirn.xtm.device.DeviceInfo
+import com.avirn.xtm.device.DeviceInfoProvider
+import com.avirn.xtm.games.GameDetector
+import rikka.shizuku.Shizuku
 
-private val Background = Color(0xFF080B14)
-private val Panel = Color(0xFF121827)
-private val Blue = Color(0xFF54C8FF)
-private val Purple = Color(0xFF9B83FF)
-private val Muted = Color(0xFF8994A8)
+private const val REQUEST_CODE = 1001
+
+private val Background = Color(0xFFF3F4F6)
+private val Blue = Color(0xFF087FF5)
+private val Ink = Color(0xFF171B25)
+private val Muted = Color(0xFF737782)
+private val DividerColor = Color(0xFFE4E5E8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         setContent {
             MaterialTheme {
-                AvirnDashboard()
+                AvirnCheckScreen()
             }
         }
     }
 }
 
 @Composable
-fun AvirnDashboard() {
-    val context = LocalContext.current
-    val deviceInfo = remember { mutableStateOf<DeviceInfo?>(null) }
-    val gameLabel = remember { mutableStateOf("Detecting games...") }
-    val rootLabel = remember { mutableStateOf("Checking...") }
-    val shizukuLabel = remember { mutableStateOf("Checking...") }
+private fun AvirnCheckScreen() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    var device by remember { mutableStateOf<DeviceInfo?>(null) }
+    var game by remember { mutableStateOf("Not checked") }
+    var refresh by remember { mutableStateOf("Not checked") }
+    var execution by remember { mutableStateOf("Not checked") }
+    var shizuku by remember { mutableStateOf("Not checked") }
+    var result by remember { mutableStateOf("Ready to check") }
+    var checking by remember { mutableStateOf(false) }
+
+    fun runCheck() {
+        checking = true
+        result = "Checking device compatibility..."
+
+        try {
+            device = DeviceInfoProvider.read(context)
+            val detected = GameDetector.detect(context)
+            game = detected.detectedLabel
+
+            refresh = device?.maxRefreshRate ?: "Unavailable"
+
+            val hasGame =
+                detected.freeFireInstalled || detected.freeFireMaxInstalled
+
+            execution = if (Shizuku.pingBinder() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            ) {
+                "Shizuku permission granted"
+            } else {
+                "Shizuku permission unavailable"
+            }
+
+            shizuku = execution
+
+            result = when {
+                !hasGame -> "No supported game installed"
+                !refresh.contains("Hz") -> "Display information unavailable"
+                else -> "Compatibility check completed. FPS unlock capability needs verification."
+            }
+        } catch (e: Exception) {
+            result = "Check failed: ${e.message ?: "Unknown error"}"
+        }
+
+        checking = false
+    }
+
+    val permissionListener = remember {
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == REQUEST_CODE) {
+                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    shizuku = "Permission granted"
+                    runCheck()
+                } else {
+                    shizuku = "Permission denied"
+                    result = "Shizuku permission was denied"
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        Shizuku.addRequestPermissionResultListener(permissionListener)
+        onDispose {
+            Shizuku.removeRequestPermissionResultListener(permissionListener)
+        }
+    }
 
     LaunchedEffect(Unit) {
-        deviceInfo.value = DeviceInfoProvider.read(context)
-        gameLabel.value = GameDetector.detect(context).detectedLabel
-
-        rootLabel.value = when (RootChecker.check()) {
-            RootStatus.AVAILABLE -> "Available"
-            RootStatus.DENIED -> "Permission denied"
-            RootStatus.NOT_INSTALLED -> "SU not found"
-            RootStatus.TIMEOUT -> "Timed out"
-            RootStatus.ERROR -> "Check failed"
-        }
-
-        shizukuLabel.value = when (ShizukuChecker.check()) {
-            ShizukuStatus.NOT_RUNNING -> "Not running"
-            ShizukuStatus.PERMISSION_DENIED -> "Permission required"
-            ShizukuStatus.AVAILABLE_ROOT -> "Available (Root)"
-            ShizukuStatus.AVAILABLE_ADB -> "Available (ADB)"
-            ShizukuStatus.ERROR -> "Check failed"
-        }
+        device = DeviceInfoProvider.read(context)
     }
 
     Column(
@@ -80,270 +119,207 @@ fun AvirnDashboard() {
             .fillMaxSize()
             .background(Background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "AVIRN",
-                    color = Color.White,
-                    fontSize = 27.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 3.sp
-                )
-                Text(
-                    text = "XTM PERFORMANCE CENTER",
-                    color = Blue,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp
-                )
-            }
-
-            Surface(
-                color = Color(0xFF17283A),
-                shape = RoundedCornerShape(50)
-            ) {
-                Text(
-                    text = "V1.0.0",
-                    color = Blue,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(
-                        horizontal = 13.dp,
-                        vertical = 8.dp
-                    )
-                )
-            }
-        }
-
-        Spacer(Modifier.height(28.dp))
-
-        Text(
-            text = "DEVICE OVERVIEW",
-            color = Muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Panel),
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(20.dp)) {
-                Text(
-                    text = deviceInfo.value?.let { "${it.manufacturer} ${it.model}" } ?: "Loading device...",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = deviceInfo.value?.let { "Android ${it.androidVersion} • SDK ${it.sdkVersion}" } ?: "Reading Android information...",
-                    color = Muted,
-                    fontSize = 13.sp
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = deviceInfo.value?.let { "Kernel ${it.kernelVersion} • Patch ${it.securityPatch}" } ?: "",
-                    color = Muted,
-                    fontSize = 10.sp
-                )
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    InfoValue("MEMORY", deviceInfo.value?.totalRamGb ?: "—")
-                    InfoValue("ACCESS", rootLabel.value)
-                    InfoValue("DISPLAY", deviceInfo.value?.maxRefreshRate ?: "—")
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "DETECTED GAMES",
-                    color = Blue,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = gameLabel.value,
-                    color = Color.White,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        Spacer(Modifier.height(25.dp))
-
-        Text(
-            text = "ACCESS MANAGER",
-            color = Muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AccessCard(
-                title = "ROOT ACCESS",
-                subtitle = rootLabel.value,
-                accent = Blue,
-                modifier = Modifier.weight(1f)
-            )
-            AccessCard(
-                title = "SHIZUKU",
-                subtitle = shizukuLabel.value,
-                accent = Purple,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(Modifier.height(25.dp))
-
-        Text(
-            text = "GAMING TOOLS",
-            color = Muted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        ToolCard(
-            title = "Game Detection",
-            subtitle = "Find supported games installed on your device",
-            accent = Blue
-        )
-
-        ToolCard(
-            title = "Performance Profiles",
-            subtitle = "Manage safe and reversible device settings",
-            accent = Purple
-        )
-
-        ToolCard(
-            title = "Device Diagnostics",
-            subtitle = "Inspect system information and capabilities",
-            accent = Blue
-        )
-
-        Spacer(Modifier.height(25.dp))
-
-        Text(
-            text = "AVIRN XTM  •  INDEPENDENT PROJECT",
-            color = Muted,
-            fontSize = 10.sp,
-            letterSpacing = 1.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun InfoValue(label: String, value: String) {
-    Column {
-        Text(
-            text = label,
-            color = Muted,
-            fontSize = 9.sp,
-            letterSpacing = 1.sp
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = value,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
-private fun AccessCard(
-    title: String,
-    subtitle: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(Modifier.padding(15.dp)) {
-            Box(
-                Modifier
-                    .size(9.dp)
-                    .background(accent, RoundedCornerShape(50))
-            )
-            Spacer(Modifier.height(13.dp))
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(5.dp))
-            Text(
-                text = subtitle,
-                color = Muted,
-                fontSize = 11.sp
-            )
-        }
-    }
-}
-
-@Composable
-private fun ToolCard(
-    title: String,
-    subtitle: String,
-    accent: Color
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp),
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(17.dp)
+            .padding(horizontal = 20.dp, vertical = 24.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(17.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                Modifier
-                    .size(4.dp, 38.dp)
-                    .background(accent, RoundedCornerShape(5.dp))
+            Text(
+                "➤  Avirn",
+                color = Ink,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.ExtraBold
             )
-            Spacer(Modifier.width(14.dp))
-            Column {
+            Surface(
+                color = Color(0xFFE7F1FC),
+                shape = RoundedCornerShape(30.dp)
+            ) {
                 Text(
-                    text = title,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    color = Muted,
-                    fontSize = 11.sp
+                    "Ready",
+                    color = Blue,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
                 )
             }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(horizontal = 22.dp, vertical = 12.dp)) {
+                DeviceRow("▣", "Device model",
+                    device?.let { "${it.manufacturer} ${it.model}" } ?: "Loading...")
+                DeviceRow("▤", "Display refresh rate",
+                    device?.maxRefreshRate ?: "Not checked")
+                DeviceRow("🎮", "Game", game)
+                DeviceRow("⌘", "Execution method", execution)
+                DeviceRow("▱", "Android version",
+                    device?.let { "Android ${it.androidVersion}" } ?: "Loading...")
+                DeviceRow("▣", "Kernel version",
+                    device?.kernelVersion ?: "Loading...")
+                DeviceRow("⬡", "Security patch",
+                    device?.securityPatch ?: "Loading...", last = true)
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(22.dp)) {
+                Text(
+                    "Compatibility Check",
+                    color = Ink,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    "Verify device and game compatibility before enabling supported frame-rate settings.",
+                    color = Color(0xFF454A55),
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                Surface(
+                    color = Color(0xFFFFF8E8),
+                    shape = RoundedCornerShape(17.dp)
+                ) {
+                    Row(
+                        Modifier.padding(15.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            "!",
+                            color = Color(0xFFC27A13),
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(13.dp))
+                        Column {
+                            Text(
+                                "Before you check",
+                                color = Ink,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Shizuku must be running. If permission is not granted, Avirn will request it.",
+                                color = Color(0xFF55545A),
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                Button(
+                    onClick = {
+                        if (!Shizuku.pingBinder()) {
+                            shizuku = "Shizuku is not running"
+                            result = "Start Shizuku and try again"
+                        } else if (
+                            Shizuku.checkSelfPermission() ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            shizuku = "Permission granted"
+                            runCheck()
+                        } else {
+                            try {
+                                Shizuku.requestPermission(REQUEST_CODE)
+                            } catch (e: Exception) {
+                                result = "Permission request failed: ${e.message}"
+                            }
+                        }
+                    },
+                    enabled = !checking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
+                    shape = RoundedCornerShape(40.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Blue)
+                ) {
+                    Text(
+                        if (checking) "Checking..." else "Check",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    result,
+                    color = Ink,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Text(
+            "AVIRN XTM • INDEPENDENT PROJECT",
+            color = Muted,
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+    }
+}
+
+@Composable
+private fun DeviceRow(
+    icon: String,
+    title: String,
+    value: String,
+    last: Boolean = false
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(icon, color = Ink, fontSize = 25.sp)
+            Spacer(Modifier.width(20.dp))
+            Column {
+                Text(
+                    title,
+                    color = Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    value,
+                    color = Muted,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp
+                )
+            }
+        }
+        if (!last) {
+            HorizontalDivider(color = DividerColor)
         }
     }
 }
